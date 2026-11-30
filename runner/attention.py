@@ -52,6 +52,15 @@ def _days_since(iso):
     return (datetime.now(timezone.utc) - t).days
 
 
+def _hours_since(iso):
+    """Whole hours since iso (None when unusable): the feed-outage line shows months:days:hours, which days alone cannot give."""
+    try:
+        t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return int((datetime.now(timezone.utc) - t).total_seconds() // 3600)
+
+
 def _earlier_drops(good):
     """How many good->bad drops happened in the window before the latest run."""
     window = good[-(FLAP_WINDOW_RUNS + 1):-1]
@@ -92,6 +101,7 @@ def _unit(group, sid, history, name, project, acct):
         "flapping": c["flapping"], "reason": STATUS_LABEL.get(last, last or ""),
         "since": to_cyprus(start["run_at"]) if start else None,
         "days": _days_since(start["run_at"]) if start else 0,
+        "hours": _hours_since(start["run_at"]) if start else 0,
         "project": project, "acct": acct,
         "tier": tier.label if tier else None, "tier_key": tier.key if tier else None,
         "good": good, "total": len(history), "runs": _runs_string(history),
@@ -160,8 +170,10 @@ def build_attention(sensors, live_keys, sensor_projects, names, project_acct=Non
         down = [u for u in units if u["state"] in ("down", "never")]
         if len(units) >= FEED_OUTAGE_MIN_UNITS and len(down) / len(units) >= FEED_OUTAGE_SHARE:
             days = [u["days"] for u in down if u["days"] is not None]
+            hours = [u["hours"] for u in down if u.get("hours") is not None]
             feeds.append({"group": g, "label": FEED_LABEL.get(g, g), "down": len(down), "total": len(units),
-                          "days": int(median(days)) if days else 0})
+                          "days": int(median(days)) if days else 0,
+                          "hours": int(median(hours)) if hours else 0})
         else:
             kept.extend(units)
     outage_groups = {f["group"] for f in feeds}

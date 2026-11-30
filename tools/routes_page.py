@@ -158,11 +158,12 @@ function drawRoute(ids, keepView){
 }
 
 /* ---- feed line ---- */
+__DURATION_JS__
 function drawFeed(m){
   if (m !== undefined) measured = m;
   var f = $('feed'), age = measured ? Math.round((Date.now() - Date.parse(measured)) / 60000) : null;
   f.className = 'feed' + (age != null && age > 20 ? ' bad' : '');
-  f.textContent = measured ? 'Live feed measured ' + clock(measured) + ' (' + (age < 1 ? 'just now' : age + ' min ago') + ')' + (age > 20 ? ' - OLD: these times are not current' : '') : 'Live feed time unknown';
+  f.textContent = measured ? 'Live feed measured ' + clock(measured) + ' (' + (age < 1 ? 'just now' : minutesText(age) + ' ago') + ')' + (age > 20 ? ' - OLD: these times are not current' : '') : 'Live feed time unknown';
 }
 $('foot').textContent = 'Nodes and paths from the OMNIA data saved ' + (D.fetched_at ? D.fetched_at.slice(0, 16).replace('T', ' ') + ' (Wiring tab, Fetch from OMNIA)' : '(unknown)') + '. Look-alike nodes with the same name close together count as one place.' +
   (D.unlinked.length ? ' ' + D.unlinked.length + ' drawn paths have no start or end node in OMNIA yet (' + D.unlinked.slice(0, 12).join(', ') + (D.unlinked.length > 12 ? ', ...' : '') + '), so they cannot be used here.' : '');
@@ -395,4 +396,5 @@ def build_routes_page(network, fetched_at=None):
     data = {"has_network": bool(network and network["paths"]), "fetched_at": fetched_at or "",
             "sites": (network or {}).get("sites", {}), "paths": (network or {}).get("paths", {}),
             "unlinked": (network or {}).get("unlinked", [])}
-    return ROUTES_PAGE.replace("__DATA__", json.dumps(data).replace("</", "<\\/"))
+    import duration_text
+    return ROUTES_PAGE.replace("__DURATION_JS__", duration_text.DURATION_JS).replace("__DATA__", json.dumps(data).replace("</", "<\\/"))

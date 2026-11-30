@@ -313,17 +313,18 @@ function drawBar(){
   };
   act.appendChild(tb);
 }
+__DURATION_JS__
 function drawNotes(){
   var n = document.getElementById('notes'); n.textContent = '';
   if (err){ var e = el('div', 'note err'); e.textContent = "Couldn't reach the live feed" + (lastOk ? ' - showing the data from ' + clock(lastOk) : '') + '. Retrying every ' + (EVERY / 60) + ' minutes.'; n.appendChild(e); }
   if (live){
     var lag = Math.round((Date.now() - Date.parse(live.common_measurement_timestamp || live.generated_at)) / 60000);
-    if (lag > 20){ var w = el('div', 'note'); w.textContent = "The feed's own measurement time is " + lag + ' minutes old, so what you see may not be current.'; n.appendChild(w); }
+    if (lag > 20){ var w = el('div', 'note'); w.textContent = "The feed's own measurement time is " + minutesText(lag) + ' old, so what you see may not be current.'; n.appendChild(w); }
   }
   if (C.projects_note){ var pn = el('div', 'note'); pn.textContent = C.projects_note; n.appendChild(pn); }
   C.feeds.forEach(function(f){
     var w = el('div', 'note'); var unit = f.group === 'Traffic Detection' ? 'loops' : (f.group === 'VMS' ? 'signs' : 'units');
-    w.textContent = f.label + ' down ' + (f.days ? f.days + 'd' : 'under a day') + ' - ' + f.down + ' of ' + f.total + ' ' + unit + ' report no good data (as of the ' + C.built + ' check). Treated as one outage and not counted below.';
+    w.textContent = f.label + ' down for ' + hoursText(f.hours != null ? f.hours : (f.days || 0) * 24) + ' - ' + f.down + ' of ' + f.total + ' ' + unit + ' report no good data (as of the ' + C.built + ' check). Treated as one outage and not counted below.';
     n.appendChild(w);
   });
 }
@@ -671,6 +672,7 @@ draw(); poll();
 def render(ctx):
     """The whole Live page as one HTML string. ctx comes from attention.live_context()."""
     blob = json.dumps(ctx, default=str).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    js = _JS.replace("__CTX__", blob).replace("__URL__", LIVE_FEED_URL).replace("__EVERY__", str(REFRESH_SECONDS))
+    import duration_text
+    js = _JS.replace("__DURATION_JS__", duration_text.DURATION_JS).replace("__CTX__", blob).replace("__URL__", LIVE_FEED_URL).replace("__EVERY__", str(REFRESH_SECONDS))
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{html.escape("Live - ITS Infrastructure Health")}</title>{_THEME_HEAD}{_CSS}{_MAP_HEAD}</head><body>{_BODY}{js}</body></html>')

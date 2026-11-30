@@ -67,6 +67,7 @@ def test_a_feed_wide_outage_is_one_line_and_not_counted():
     r = build(sensors)
     assert [f["group"] for f in r["feeds"]] == ["Traffic Detection"]
     assert r["feeds"][0]["down"] == 20 and r["feeds"][0]["total"] == 20
+    assert r["feeds"][0]["hours"] == 12 and r["feeds"][0]["days"] == 0        # the outage line shows months:days:hours
     assert all(u["group"] != "Traffic Detection" for u in r["sensors"]["down"])
     assert [u["id"] for u in r["sensors"]["down"]] == ["1"]          # the VMS fault still shows
 
