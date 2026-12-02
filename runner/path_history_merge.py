@@ -53,8 +53,9 @@ def apply(conn, pairs):
             s["moved"] = 0
             if s["problem"]:
                 continue
-            cur = conn.execute("UPDATE sensor_results SET sensor_id=? WHERE group_name=? AND sensor_id=?", (s["new"], GROUP, s["old"]))
-            s["moved"] = cur.rowcount
+            conn.execute("UPDATE sensor_results SET sensor_id=? WHERE group_name=? AND sensor_id=?", (s["new"], GROUP, s["old"]))
+            # SQLite reports no row count for an UPDATE handled by a view's trigger, so count what is left
+            s["moved"] = s["old_rows"] - _count(conn, "SELECT COUNT(*) FROM sensor_results WHERE group_name=? AND sensor_id=?", GROUP, s["old"])
             # the newest measurement timestamp is kept; the old path's row goes away
             has_new = _count(conn, "SELECT COUNT(*) FROM bt_path_last_ts WHERE path_id=?", s["new"])
             if has_new:

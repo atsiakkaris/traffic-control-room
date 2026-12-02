@@ -250,27 +250,27 @@ def build_digest():
 
     always_off = sorted(
         [s for s in sensor_stats if s["this_pct"] is not None and s["this_counts"][0] == 0],
-        key=lambda x: x["group"]
+        key=lambda x: (x["group"], str(x["name"]))
     )
     persistent = sorted(
         [s for s in sensor_stats
          if s["this_pct"] is not None and s["this_pct"] < 70
          and s["prev_pct"] is not None and s["prev_pct"] < 70
          and s["this_counts"][0] > 0],
-        key=lambda x: x["this_pct"]
+        key=lambda x: (x["this_pct"], x["group"], str(x["name"]))
     )
     degraded = sorted(
         [s for s in sensor_stats
          if s["this_pct"] is not None and s["prev_pct"] is not None
          and s["this_pct"] < s["prev_pct"] - 15
          and s not in always_off and s not in persistent],
-        key=lambda x: x["this_pct"] - x["prev_pct"]
+        key=lambda x: (x["this_pct"] - x["prev_pct"], x["group"], str(x["name"]))
     )
     recovered = sorted(
         [s for s in sensor_stats
          if s["this_pct"] is not None and s["prev_pct"] is not None
          and s["this_pct"] > s["prev_pct"] + 15],
-        key=lambda x: -(x["this_pct"] - x["prev_pct"])
+        key=lambda x: (-(x["this_pct"] - x["prev_pct"]), x["group"], str(x["name"]))
     )
 
     non_bt_stats = [s for s in sensor_stats if s["group"] != "Bluetooth Paths"]

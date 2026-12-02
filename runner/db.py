@@ -36,18 +36,6 @@ _SCHEMA = """
         FOREIGN KEY (run_id) REFERENCES runs(run_id)
     );
 
-    CREATE TABLE IF NOT EXISTS sensor_results (
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        run_id     TEXT NOT NULL,
-        run_at     TEXT NOT NULL,
-        group_name TEXT NOT NULL,
-        sensor_id  TEXT NOT NULL,
-        status     TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_sensor_results_sensor
-        ON sensor_results (group_name, sensor_id, run_at);
-
     CREATE TABLE IF NOT EXISTS sensor_coords (
         sensor_id  TEXT NOT NULL,
         group_name TEXT NOT NULL,
@@ -90,6 +78,77 @@ _SCHEMA = """
 """
 
 
+# Per-sensor-per-run results, stored compactly. The first layout kept a row of
+# text per sensor per run (run UUID + timestamp + group name repeated on every
+# row, plus an index repeating them again: ~186 bytes a row, 82 MB by Dec 2026,
+# with GitHub's 100 MB file limit in sight). Now each run, sensor and status is
+# stored once in a small lookup table and every observation is two integers and
+# a status code. `sensor_results` stays as a VIEW with the old columns, so every
+# reader and writer keeps working unchanged.
+_COMPACT_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS sr_run (
+        rid    INTEGER PRIMARY KEY,
+        run_id TEXT NOT NULL UNIQUE,
+        run_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sr_sensor (
+        sid        INTEGER PRIMARY KEY,
+        group_name TEXT NOT NULL,
+        sensor_id  TEXT NOT NULL,
+        UNIQUE (group_name, sensor_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS sr_status (
+        code INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE
+    );
+
+    CREATE TABLE IF NOT EXISTS sr_obs (
+        sid  INTEGER NOT NULL,
+        rid  INTEGER NOT NULL,
+        st   INTEGER NOT NULL,
+        data TEXT,
+        PRIMARY KEY (sid, rid)
+    ) WITHOUT ROWID;
+
+    CREATE INDEX IF NOT EXISTS idx_sr_obs_run ON sr_obs (rid);
+
+    CREATE VIEW IF NOT EXISTS sensor_results AS
+        SELECT r.run_id AS run_id, r.run_at AS run_at, s.group_name AS group_name,
+               s.sensor_id AS sensor_id, t.name AS status, o.data AS data
+        FROM sr_obs o
+        JOIN sr_run r    ON r.rid  = o.rid
+        JOIN sr_sensor s ON s.sid  = o.sid
+        JOIN sr_status t ON t.code = o.st;
+
+    CREATE TRIGGER IF NOT EXISTS sensor_results_insert INSTEAD OF INSERT ON sensor_results
+    BEGIN
+        INSERT OR IGNORE INTO sr_run (run_id, run_at) VALUES (NEW.run_id, NEW.run_at);
+        INSERT OR IGNORE INTO sr_sensor (group_name, sensor_id) VALUES (NEW.group_name, NEW.sensor_id);
+        INSERT OR IGNORE INTO sr_status (name) VALUES (NEW.status);
+        INSERT OR REPLACE INTO sr_obs (sid, rid, st, data) VALUES (
+            (SELECT sid  FROM sr_sensor WHERE group_name = NEW.group_name AND sensor_id = NEW.sensor_id),
+            (SELECT rid  FROM sr_run    WHERE run_id = NEW.run_id),
+            (SELECT code FROM sr_status WHERE name = NEW.status),
+            NEW.data);
+    END;
+
+    -- Re-keying a sensor's history (path_history_merge) or correcting a status.
+    CREATE TRIGGER IF NOT EXISTS sensor_results_update INSTEAD OF UPDATE ON sensor_results
+    BEGIN
+        INSERT OR IGNORE INTO sr_sensor (group_name, sensor_id) VALUES (NEW.group_name, NEW.sensor_id);
+        INSERT OR IGNORE INTO sr_status (name) VALUES (NEW.status);
+        UPDATE sr_obs
+           SET sid  = (SELECT sid  FROM sr_sensor WHERE group_name = NEW.group_name AND sensor_id = NEW.sensor_id),
+               st   = (SELECT code FROM sr_status WHERE name = NEW.status),
+               data = NEW.data
+         WHERE sid = (SELECT sid FROM sr_sensor WHERE group_name = OLD.group_name AND sensor_id = OLD.sensor_id)
+           AND rid = (SELECT rid FROM sr_run    WHERE run_id = OLD.run_id);
+    END;
+"""
+
+
 # DB paths whose schema+migrations have already been applied in this process.
 # The schema is self-healing (any script that connects first gets an up-to-date
 # DB), but running the full CREATE-TABLE script + PRAGMA-based migration checks
@@ -125,13 +184,63 @@ def _has_table(conn, table):
     ).fetchone() is not None
 
 
+def _compact_sensor_results(conn):
+    """Make sure sensor_results is the compact layout, converting an old
+    one-text-row-per-result table in place. Nothing is dropped until the new
+    tables hold exactly as many results as the old one; on any mismatch the old
+    table is left as it was and an error is raised."""
+    is_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sensor_results'"
+    ).fetchone() is not None
+    if not is_table:
+        conn.executescript(_COMPACT_SCHEMA)
+        return
+
+    if not _has_column(conn, "sensor_results", "data"):
+        conn.execute("ALTER TABLE sensor_results ADD COLUMN data TEXT")
+    conn.commit()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DROP INDEX IF EXISTS idx_sensor_results_sensor")
+        conn.execute("ALTER TABLE sensor_results RENAME TO sensor_results_old")
+        for stmt in _COMPACT_SCHEMA.split(";\n\n"):          # executescript would commit the open transaction
+            stmt = stmt.strip()
+            if stmt:
+                conn.execute(stmt)
+        # run ids in time order, so a higher rid is always a later run
+        conn.execute("INSERT INTO sr_run (run_id, run_at) SELECT run_id, MIN(run_at) FROM sensor_results_old "
+                     "GROUP BY run_id ORDER BY MIN(run_at)")
+        conn.execute("INSERT INTO sr_sensor (group_name, sensor_id) SELECT DISTINCT group_name, sensor_id "
+                     "FROM sensor_results_old ORDER BY group_name, sensor_id")
+        conn.execute("INSERT INTO sr_status (name) SELECT DISTINCT status FROM sensor_results_old")
+        conn.execute("""
+            INSERT OR REPLACE INTO sr_obs (sid, rid, st, data)
+            SELECT s.sid, r.rid, t.code, o.data
+            FROM sensor_results_old o
+            JOIN sr_run r    ON r.run_id = o.run_id
+            JOIN sr_sensor s ON s.group_name = o.group_name AND s.sensor_id = o.sensor_id
+            JOIN sr_status t ON t.name = o.status
+        """)
+        old_n = conn.execute("SELECT COUNT(*) FROM sensor_results_old").fetchone()[0]
+        new_n = conn.execute("SELECT COUNT(*) FROM sr_obs").fetchone()[0]
+        if old_n != new_n:
+            raise RuntimeError(f"sensor_results compaction mismatch: {old_n} old rows, {new_n} new rows")
+        conn.execute("DROP TABLE sensor_results_old")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    conn.execute("VACUUM")                                    # hand the freed pages back to the file
+    conn.execute("ANALYZE")                                   # without these statistics the view's joins run ~10x slower
+    conn.commit()
+
+
 def _migrate(conn):
     """Apply any missing schema migrations in order."""
     if not _has_column(conn, "test_results", "check_summary"):
         conn.execute("ALTER TABLE test_results ADD COLUMN check_summary TEXT")
 
-    if not _has_column(conn, "sensor_results", "data"):
-        conn.execute("ALTER TABLE sensor_results ADD COLUMN data TEXT")
+    _compact_sensor_results(conn)
 
     if not _has_table(conn, "sensor_coords"):
         conn.execute("""

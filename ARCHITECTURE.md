@@ -231,7 +231,7 @@ sees an up-to-date schema. Migrations are additive and idempotent
 |---|---|---|
 | `runs` | one row per run | timestamp + pass/fail/error totals |
 | `test_results` | one row per endpoint per run | status, HTTP code, timing, `check_summary` text |
-| `sensor_results` | one row per sensor per run | `status` (e.g. `working`/`not_working`), optional `data` JSON (LIVE_MODE only) |
+| `sensor_results` | one row per sensor per run. A **view** over the compact tables `sr_obs` (two integers, a status code and optional `data`), `sr_run`, `sr_sensor` and `sr_status`; inserts and re-keying updates go through triggers, so code reads and writes it like a table. The compact layout keeps `history.db` around 15 MB instead of 82 MB for the same history; an old-style table is converted automatically the first time the database is opened | `status` (e.g. `working`/`not_working`), optional `data` JSON (LIVE_MODE only) |
 | `sensor_coords` | one row per sensor (latest) | lat/lon/name/site_code, `active` flag, `last_seen` |
 | `bt_path_coords` | one row per BT path (latest) | polyline coordinates as JSON, `active` flag |
 | `sensor_projects` | one row per sensor | `project`, `source` (`matched`/`colocated`), `commissioning` (`active`/`not_electrified`/`decommissioned`) |

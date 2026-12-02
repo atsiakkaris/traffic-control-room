@@ -125,7 +125,7 @@ Deleting paths and editing OMNIA are off by default. Everything is explained in 
 |---|---|
 | `runs` | One row per run |
 | `test_results` | One row per endpoint per run |
-| `sensor_results` | One row per sensor or path per run |
+| `sensor_results` | One row per sensor or path per run (a view over the compact `sr_*` tables, see [ARCHITECTURE.md](ARCHITECTURE.md)) |
 | `sensor_coords` | Latest position of each sensor |
 | `bt_path_coords` | Drawn route of each BT path |
 | `sensor_projects` | Project owner and commissioning state per sensor |
